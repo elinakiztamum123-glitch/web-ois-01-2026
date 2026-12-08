@@ -58,3 +58,26 @@ WHERE (e.title, u.email) IN (
                              ('Мастер-класс: Git без боли', 'anna@web-ois.local')
     )
 ORDER BY e.id, u.id;
+
+INSERT INTO tags (name) VALUES ('лекция'), ('IT'), ('турнир'), ('кино');
+
+INSERT INTO event_tags (event_id, tag_id)
+SELECT e.id, t.id
+FROM (VALUES
+    ('Как устроен поиск Яндекса', 'лекция'),
+    ('Как устроен поиск Яндекса', 'IT'),
+    ('Мастер-класс: Git без боли', 'IT'),
+    ('Турнир по шахматам', 'турнир'),
+    ('Кино: «Сталкер»', 'кино')
+) AS v(title, tag)
+JOIN events e ON e.title = v.title
+JOIN tags t ON t.name = v.tag;
+
+INSERT INTO reviews (event_id, user_id, rating)
+SELECT e.id, u.id, v.rating
+FROM (VALUES
+    ('anna@web-ois.local', 5),
+    ('boris@web-ois.local', 4)
+) AS v(email, rating)
+JOIN users u ON u.email = v.email
+JOIN events e ON e.title = 'Как устроен поиск Яндекса';
