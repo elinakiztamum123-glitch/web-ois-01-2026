@@ -8,8 +8,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import SessionDep, violated_constraint
-from app.models import Club, Event, Room
-from app.schemas import ErrorResponse, EventCreate, EventPage, EventRead, EventUpdate
+from app.models import Club, Event, Registration, Room, User
+from app.schemas import ErrorResponse, EventCreate, EventPage, EventRead, EventUpdate, RegistrationCreate
 
 router = APIRouter(prefix="/api/events", tags=["Мероприятия"])
 
@@ -72,10 +72,18 @@ def commit_or_409(session: Session) -> None:
         raise
 
 
-@router.get("", response_model=EventPage, summary="Афиша")
+@router.get("", response_model=EventPage, summary="Афиша",
+            description="Опубликованные мероприятия по времени начала. Фильтры можно сочетать.",
+            responses={422: {"model": ErrorResponse, "description": "Некорректные параметры поиска"}})
 def list_events(
         session: SessionDep,
         club_id: Annotated[int | None, Query(description="Только мероприятия этого клуба")] = None,
+        room_id: Annotated[int | None, Query(title="Аудитория", description="Только мероприятия указанной аудитории")] = None,
+        q: Annotated[
+            str | None,
+            Query(min_length=2, max_length=50, title="Поиск по названию",
+                  description="Подстрока в названии мероприятия без учёта регистра"),
+        ] = None,
         date_from: Annotated[date | None, Query(description="Начиная с даты, включительно")] = None,
         date_to: Annotated[date | None, Query(description="По дату, включительно")] = None,
         page: Annotated[int, Query(ge=1, description="Номер страницы")] = 1,
@@ -84,13 +92,17 @@ def list_events(
     query = select(Event).where(Event.status == "published")
     if club_id is not None:
         query = query.where(Event.club_id == club_id)
+    if room_id is not None:
+        query = query.where(Event.room_id == room_id)
+    if q is not None:
+        query = query.where(Event.title.icontains(q, autoescape=True))
     if date_from is not None:
         query = query.where(Event.starts_at >= datetime.combine(date_from, time.min, TOMSK))
     if date_to is not None:
         next_day = date_to + timedelta(days=1)
         query = query.where(Event.starts_at < datetime.combine(next_day, time.min, TOMSK))
 
-    total = session.scalar(select(func.count()).select_from(query.subquery()))
+    total = session.scalar(select(func.count()).select_from(query.with_only_columns(Event.id).subquery()))
     items = session.scalars(
         query.order_by(Event.starts_at, Event.id).offset((page - 1) * size).limit(size)
     ).all()
@@ -154,4 +166,42 @@ def update_event(event_id: int, payload: EventUpdate, session: SessionDep):
 )
 def delete_event(event_id: int, session: SessionDep):
     session.delete(get_event_or_404(session, event_id))
+    session.commit()
+
+
+@router.post("/{event_id}/registrations", status_code=201, summary="Записаться на мероприятие")
+def register(event_id: int, payload: RegistrationCreate, session: SessionDep):
+    event = session.get(Event, event_id, with_for_update=True)
+    if event is None or session.get(User, payload.user_id) is None:
+        raise HTTPException(404, "Мероприятие или пользователь не найдены")
+    if event.status != "published" or event.starts_at <= datetime.now(timezone.utc):
+        raise HTTPException(409, "Запись на мероприятие закрыта")
+    # Остаток читаем после получения блокировки, чтобы видеть последнюю запись.
+    seats = session.scalar(select(Event.free_seats).select_from(Event).where(Event.id == event_id))
+    if seats <= 0:
+        raise HTTPException(409, "Свободных мест нет")
+    registration = Registration(event_id=event_id, user_id=payload.user_id)
+    session.add(registration)
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        if violated_constraint(exc) == "registrations_one_active":
+            raise HTTPException(409, "Студент уже записан") from exc
+        raise
+    return {"id": registration.id, "status": registration.status}
+
+
+@router.delete("/{event_id}/registrations/{user_id}", status_code=204, summary="Отменить запись")
+def cancel_registration(event_id: int, user_id: int, session: SessionDep):
+    event = session.get(Event, event_id, with_for_update=True)
+    registration = session.scalar(select(Registration).where(
+        Registration.event_id == event_id, Registration.user_id == user_id,
+        Registration.status == "active",
+    ))
+    if registration is None:
+        raise HTTPException(404, "Активная запись не найдена")
+    if event.starts_at <= datetime.now(timezone.utc):
+        raise HTTPException(409, "Мероприятие уже началось")
+    registration.status = "cancelled"
     session.commit()
