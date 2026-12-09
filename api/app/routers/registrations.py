@@ -6,8 +6,8 @@ from sqlalchemy.exc import IntegrityError
 
 from app.auth import CurrentUser, ensure_can_manage
 from app.db import SessionDep, violated_constraint
-from app.models import Event, Registration, User
-from app.schemas import ErrorResponse, Participant, RegistrationRead
+from app.models import Event, Registration, Room, User
+from app.schemas import ErrorResponse, Participant, RegistrationRead, MyRegistration
 
 router = APIRouter(prefix="/api/events/{event_id}/registrations", tags=["Записи"])
 
@@ -82,3 +82,37 @@ def list_participants(event_id: int, user: CurrentUser, session: SessionDep):
         {"user_id": u.id, "full_name": u.full_name, "email": u.email, "created_at": r.created_at}
         for r, u in rows
     ]
+
+
+@router.delete("/me", status_code=204, responses={
+    **UNAUTHORIZED, 404: {"model": ErrorResponse, "description": "Активной записи нет"},
+    409: {"model": ErrorResponse, "description": "Мероприятие уже началось"},
+}, summary="Отменить свою запись")
+def cancel_registration(event_id: int, user: CurrentUser, session: SessionDep):
+    event = session.get(Event, event_id, with_for_update=True)
+    registration = session.scalar(select(Registration).where(
+        Registration.event_id == event_id, Registration.user_id == user.id,
+        Registration.status == "active",
+    ))
+    if registration is None:
+        raise HTTPException(404, "Активная запись не найдена")
+    if event.starts_at <= datetime.now(timezone.utc):
+        raise HTTPException(409, "Мероприятие уже началось")
+    registration.status = "cancelled"
+    session.commit()
+
+
+me_router = APIRouter(prefix="/api/me", tags=["Записи"])
+
+
+@me_router.get("/registrations", response_model=list[MyRegistration], responses=UNAUTHORIZED,
+               summary="Мои активные записи")
+def my_registrations(user: CurrentUser, session: SessionDep):
+    query = (
+        select(Event.id.label("event_id"), Event.title, Event.starts_at, Room.name.label("room"))
+        .join(Registration, Registration.event_id == Event.id)
+        .join(Room, Room.id == Event.room_id)
+        .where(Registration.user_id == user.id, Registration.status == "active")
+        .order_by(Event.starts_at, Event.id)
+    )
+    return session.execute(query).mappings().all()

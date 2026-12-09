@@ -1,19 +1,21 @@
-import logging
 import os
 from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI
 from sqladmin import Admin, ModelView, action
-from sqladmin.audit import LoggingAuditBackend
+from sqladmin.audit import AuditBackend, AuditEntry
+from sqladmin.flash import Flash
+from fastapi.encoders import jsonable_encoder
 from sqladmin.authentication import AuthenticationBackend, get_current_user_id
-from sqlalchemy import func, select
+from sqlalchemy import select
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
 from wtforms import SelectField
 
+from app.auth import authenticate_login
 from app.db import SessionLocal, engine
-from app.models import AuthSession, Club, Event, Registration, Room, User
-from app.security import SESSION_TTL, new_session_token, token_digest, verify_password
+from app.models import AuditLog, AuthSession, Club, Event, Registration, Room, User
+from app.security import SESSION_TTL, new_session_token, token_digest
 
 SECRET_KEY = os.environ.get("SECRET_KEY", "dev-only-not-a-secret")
 
@@ -26,9 +28,16 @@ STATUSES = [
 ]
 ROLES = [("student", "студент"), ("organizer", "организатор"), ("admin", "администратор")]
 
-audit_log = logging.getLogger("sqladmin.audit")
-audit_log.setLevel(logging.INFO)
-audit_log.addHandler(logging.StreamHandler())
+class DatabaseAuditBackend(AuditBackend):
+    @staticmethod
+    def row(entry: AuditEntry, request: Request) -> AuditLog:
+        return AuditLog(created_at=entry.timestamp, user_id=get_current_user_id(request),
+                        action=entry.action, identity=entry.identity, object_id=entry.pk,
+                        changes=jsonable_encoder(entry.changes or {}))
+
+    async def log(self, entry: AuditEntry, request: Request) -> None:
+        with SessionLocal.begin() as session:
+            session.add(self.row(entry, request))
 
 
 class AdminAuth(AuthenticationBackend):
@@ -37,10 +46,8 @@ class AdminAuth(AuthenticationBackend):
         email = str(form.get("username", "")).strip().lower()
         password = str(form.get("password", ""))
         with SessionLocal() as session:
-            user = session.scalars(select(User).where(func.lower(User.email) == email)).first()
-            if not verify_password(user.password_hash if user else None, password):
-                return False
-            if not user.is_active or user.role != "admin":
+            user = authenticate_login(session, email, password, admin_only=True)
+            if user is None:
                 return False
             token = new_session_token()
             session.add(
@@ -77,7 +84,13 @@ class AdminAuth(AuthenticationBackend):
                     AuthSession.expires_at > datetime.now(timezone.utc),
                     )
             ).first()
-            return auth is not None and auth.user.is_active and auth.user.role == "admin"
+            if auth is None or not auth.user.is_active or auth.user.role != "admin":
+                return False
+            request.state.admin_user_id = auth.user_id
+            return True
+
+    async def get_user_id(self, request: Request) -> int:
+        return request.state.admin_user_id
 
 
 class EventAdmin(ModelView, model=Event):
@@ -88,7 +101,7 @@ class EventAdmin(ModelView, model=Event):
     column_searchable_list = [Event.title]
     column_sortable_list = [Event.id, Event.starts_at, Event.status]
     column_default_sort = [(Event.starts_at, False)]
-    form_excluded_columns = [Event.created_at]
+    form_excluded_columns = [Event.created_at, Event.free_seats]
     form_overrides = {"status": SelectField}
     form_args = {
         "status": {"choices": STATUSES},
@@ -108,17 +121,26 @@ class EventAdmin(ModelView, model=Event):
         Event.reject_reason: "Причина отклонения",
     }
 
+    async def on_model_change(self, data, model, is_created, request):
+        if data.get("status") == "rejected" and not (data.get("reject_reason") or "").strip():
+            message = "Укажите причину отклонения"
+            Flash.error(request, message)
+            raise ValueError(message)
+
     async def _set_status(self, request: Request, new_status: str) -> RedirectResponse:
         pks = [pk for pk in request.query_params.get("pks", "").split(",") if pk]
         with SessionLocal() as session:
             for pk in pks:
-                event = session.get(Event, int(pk))
-                if event is not None and event.status == "pending":
-                    event.status = new_status
-                    audit_log.info(
-                        "audit action=%s identity=event pk=%s user_id=%s",
-                        new_status, pk, get_current_user_id(request),
-                    )
+                event = session.get(Event, int(pk), with_for_update=True)
+                if event is None or event.status != "pending":
+                    continue
+                if new_status == "rejected" and not (event.reject_reason or "").strip():
+                    Flash.error(request, f"Укажите причину отклонения для «{event.title}»")
+                    continue
+                event.status = new_status
+                entry = AuditEntry(action=new_status, identity=self.identity, pk=pk,
+                                   changes={"status": {"old": "pending", "new": new_status}})
+                session.add(DatabaseAuditBackend.row(entry, request))
             session.commit()
         return RedirectResponse(request.url_for("admin:list", identity=self.identity), status_code=302)
 
@@ -169,14 +191,25 @@ class RegistrationAdmin(ModelView, model=Registration):
     column_list = [Registration.id, Registration.event, Registration.user, Registration.status, Registration.created_at]
 
 
+class AuditLogAdmin(ModelView, model=AuditLog):
+    name = "Запись журнала"
+    name_plural = "Журнал"
+    can_create = False
+    can_edit = False
+    can_delete = False
+    column_list = [AuditLog.created_at, AuditLog.user_id, AuditLog.action, AuditLog.identity,
+                   AuditLog.object_id, AuditLog.changes]
+    column_default_sort = [(AuditLog.created_at, True), (AuditLog.id, True)]
+
+
 def setup_admin(app: FastAPI) -> Admin:
     admin = Admin(
         app,
         engine,
         title="WEB-ОИС: администрирование",
-        authentication_backend=AdminAuth(secret_key=SECRET_KEY),
-        audit_backend=LoggingAuditBackend(),
+        authentication_backend=AdminAuth(secret_key=SECRET_KEY, session_cookie="admin_session", path="/admin"),
+        audit_backend=DatabaseAuditBackend(),
     )
-    for view in (EventAdmin, ClubAdmin, RoomAdmin, UserAdmin, RegistrationAdmin):
+    for view in (EventAdmin, ClubAdmin, RoomAdmin, UserAdmin, RegistrationAdmin, AuditLogAdmin):
         admin.add_view(view)
     return admin

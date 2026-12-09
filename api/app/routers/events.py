@@ -78,10 +78,18 @@ def commit_or_409(session: Session) -> None:
         raise
 
 
-@router.get("", response_model=EventPage, summary="Афиша")
+@router.get("", response_model=EventPage, summary="Афиша",
+            description="Опубликованные мероприятия по времени начала. Фильтры можно сочетать.",
+            responses={422: {"model": ErrorResponse, "description": "Некорректные параметры поиска"}})
 def list_events(
         session: SessionDep,
         club_id: Annotated[int | None, Query(description="Только мероприятия этого клуба")] = None,
+        room_id: Annotated[int | None, Query(title="Аудитория", description="Только мероприятия указанной аудитории")] = None,
+        q: Annotated[
+            str | None,
+            Query(min_length=2, max_length=50, title="Поиск по названию",
+                  description="Подстрока в названии мероприятия без учёта регистра"),
+        ] = None,
         date_from: Annotated[date | None, Query(description="Начиная с даты, включительно")] = None,
         date_to: Annotated[date | None, Query(description="По дату, включительно")] = None,
         page: Annotated[int, Query(ge=1, description="Номер страницы")] = 1,
@@ -90,13 +98,17 @@ def list_events(
     query = select(Event).where(Event.status == "published")
     if club_id is not None:
         query = query.where(Event.club_id == club_id)
+    if room_id is not None:
+        query = query.where(Event.room_id == room_id)
+    if q is not None:
+        query = query.where(Event.title.icontains(q, autoescape=True))
     if date_from is not None:
         query = query.where(Event.starts_at >= datetime.combine(date_from, time.min, TOMSK))
     if date_to is not None:
         next_day = date_to + timedelta(days=1)
         query = query.where(Event.starts_at < datetime.combine(next_day, time.min, TOMSK))
 
-    total = session.scalar(select(func.count()).select_from(query.subquery()))
+    total = session.scalar(select(func.count()).select_from(query.with_only_columns(Event.id).subquery()))
     items = session.scalars(
         query.order_by(Event.starts_at, Event.id).offset((page - 1) * size).limit(size)
     ).all()
