@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from app.db import SessionLocal
-from app.models import Club, Event, Registration, Room, User
+from app.models import Club, Event, Registration, Room, Tag, User
 from app.security import hash_password
 
 TOMSK = timezone(timedelta(hours=7))
@@ -15,10 +15,27 @@ def nov(day: int, hour: int, minute: int = 0) -> datetime:
     return datetime(2026, 11, day, hour, minute, tzinfo=TOMSK)
 
 
+def seed_tags(session) -> None:
+    by_title = {
+        "Как устроен поиск Яндекса": ("лекция", "IT"),
+        "Мастер-класс: Git без боли": ("IT",),
+        "Турнир по шахматам": ("турнир",),
+        "Кино: «Сталкер»": ("кино",),
+    }
+    tags = {tag.name: tag for tag in session.scalars(select(Tag))}
+    for event in session.scalars(select(Event).where(Event.title.in_(by_title))):
+        for name in by_title[event.title]:
+            if name not in tags:
+                tags[name] = Tag(name=name)
+            if tags[name] not in event.tags:
+                event.tags.append(tags[name])
+
+
 def main() -> None:
     with SessionLocal() as session:
         if session.scalar(select(User.id).limit(1)) is not None:
-            print("В базе уже есть данные — ничего не загружаю. Начать с нуля: make db-reset")
+            seed_tags(session)
+            session.commit()
             return
 
         def person(email: str, full_name: str, role: str = "student") -> User:
@@ -77,6 +94,7 @@ def main() -> None:
             Registration(event=git, user=anna),
         ])
 
+        seed_tags(session)
         session.commit()
         print("Демо-данные загружены: 7 пользователей, 3 клуба, 3 аудитории, 5 мероприятий, 4 записи")
         print(f"Пароль всех демо-пользователей: {DEMO_PASSWORD}")
