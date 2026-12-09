@@ -1,4 +1,10 @@
-from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, EmailStr, Field, model_validator, ConfigDict
+
+
+class ClubCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str = Field(min_length=2, max_length=100, examples=["Клуб робототехники"])
 
 
 class Club(BaseModel):
@@ -6,6 +12,8 @@ class Club(BaseModel):
 
     id: int
     name: str
+    slug: str
+    description: str
 
 
 class Room(BaseModel):
@@ -64,6 +72,9 @@ class EventPage(BaseModel):
     size: int
 
 
+class ErrorResponse(BaseModel):
+    detail: str | list[dict] = Field(examples=["Мероприятие не найдено"])
+
 class RegistrationRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -90,14 +101,20 @@ class UserRead(BaseModel):
 
 class RegisterRequest(BaseModel):
     email: EmailStr = Field(examples=["new.student@tsu.ru"])
-    full_name: str = Field(min_length=2, max_length=200, examples=["Мария Новикова"])
-    password: str = Field(min_length=15, max_length=128, examples=["correct horse battery"])
-
+    full_name: str = Field(min_length=2, max_length=200, examples=["Иванов Иван"])
+    password: str = Field(min_length=15, max_length=128, examples=["correct password"])
 
 class LoginRequest(BaseModel):
-    email: str = Field(examples=["anna@web-ois.local"])
-    password: str = Field(examples=["webois-demo"])
+    email: str = Field(examples=["new.student@tsu.ru"])
+    password: str = Field(examples=["correct password"])
+
+class PasswordChange(BaseModel):
+    old_password: str
+    new_password: str = Field(min_length=15)
 
 
-class ErrorResponse(BaseModel):
-    detail: str = Field(examples=["Мероприятие не найдено"])
+class MyRegistration(BaseModel):
+    event_id: int
+    title: str
+    starts_at: AwareDatetime
+    room: str
