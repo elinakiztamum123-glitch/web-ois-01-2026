@@ -10,9 +10,10 @@ from sqlalchemy import (
     Table,
     func,
     text,
+    select,
 )
-from sqlalchemy.dialects.postgresql import ExcludeConstraint
-from sqlalchemy.orm import Mapped, mapped_column, query_expression, relationship
+from sqlalchemy.dialects.postgresql import ExcludeConstraint, JSONB
+from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from app.db import Base
 
@@ -76,6 +77,20 @@ class Room(Base):
         return self.name
 
 
+class Tag(Base):
+    __tablename__ = "tags"
+
+    id: Mapped[int] = mapped_column(Identity(always=True), primary_key=True)
+    name: Mapped[str] = mapped_column(unique=True)
+
+
+event_tags = Table(
+    "event_tags", Base.metadata,
+    Column("event_id", ForeignKey("events.id", ondelete="CASCADE"), primary_key=True),
+    Column("tag_id", ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
 class Event(Base):
     __tablename__ = "events"
     __table_args__ = (
@@ -111,8 +126,7 @@ class Event(Base):
     club: Mapped[Club] = relationship()
     room: Mapped[Room] = relationship()
     author: Mapped[User] = relationship()
-
-    free_seats: Mapped[int | None] = query_expression()
+    tags: Mapped[list[Tag]] = relationship(secondary=event_tags, passive_deletes=True)
 
     def __str__(self) -> str:
         return self.title
@@ -141,7 +155,7 @@ class Registration(Base):
     user: Mapped[User] = relationship()
 
 class AuthSession(Base):
-    __tablename__ = "sessions"
+    __tablename__ = "session"
 
     id: Mapped[int] = mapped_column(Identity(always=True), primary_key=True)
     token_hash: Mapped[str] = mapped_column(unique=True)
@@ -150,3 +164,30 @@ class AuthSession(Base):
     expires_at: Mapped[datetime]
 
     user: Mapped[User] = relationship()
+
+Event.free_seats = column_property(
+    Event.capacity - select(func.count(Registration.id))
+    .where(Registration.event_id == Event.id, Registration.status == "active")
+    .correlate_except(Registration).scalar_subquery()
+)
+
+
+class FailedLogin(Base):
+    __tablename__ = "failed_logins"
+    __table_args__ = (Index("failed_logins_email_time_idx", "email", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Identity(always=True), primary_key=True)
+    email: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.clock_timestamp())
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(Identity(always=True), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    action: Mapped[str]
+    identity: Mapped[str]
+    object_id: Mapped[str]
+    changes: Mapped[dict] = mapped_column(JSONB)
