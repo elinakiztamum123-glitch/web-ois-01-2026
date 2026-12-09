@@ -12,12 +12,13 @@ if (error.value || !club.value) {
 
 const size = 6
 const page = computed(() => Math.max(1, Number(route.query.page) || 1))
-const { data: events, error: eventsError } = await useFetch<EventPage>('/api/events', {
+const { data: events, error: eventsError, refresh } = await useFetch<EventPage>('/api/events', {
   query: { club_id: club.value.id, page, size },
 })
 if (eventsError.value) {
   throw createError({ status: 502, message: 'Не удалось загрузить мероприятия клуба', fatal: true })
 }
+watch(useCatalogVersion(), () => refresh())
 const pages = computed(() => Math.ceil((events.value?.total ?? 0) / size))
 
 useSeoMeta({

@@ -14,8 +14,6 @@ defineProps<{ event: EventItem }>()
       {{ formatDate(event.starts_at) }} · {{ formatTimeRange(event.starts_at, event.ends_at) }}
     </p>
     <p class="card__where">{{ event.room?.name }}, {{ event.room?.building }}</p>
-    <p class="seats" :class="{ 'seats--none': event.free_seats <= 0 }">
-      {{ seatsLabel(event.free_seats) }}
-    </p>
+    <SeatsLabel :event="event" />
   </article>
 </template>

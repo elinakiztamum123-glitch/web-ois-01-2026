@@ -21,7 +21,7 @@ const weekEnd = computed(() => {
 
 const { data: clubs } = await useFetch<Club[]>('/api/clubs')
 
-const { data: afisha, error } = await useFetch<EventPage>('/api/events', {
+const { data: afisha, error, refresh } = await useFetch<EventPage>('/api/events', {
   query: computed(() => ({
     club_id: clubId.value, page: page.value, size: PAGE_SIZE,
     date_from: nextWeek.value ? today.value : undefined,
@@ -33,6 +33,7 @@ if (error.value) {
   throw createError({ status: 502, statusText: 'Bad Gateway', message: 'Не удалось загрузить афишу', fatal: true })
 }
 
+watch(useCatalogVersion(), () => refresh())
 const pages = computed(() => Math.ceil((afisha.value?.total ?? 0) / PAGE_SIZE))
 
 function afishaLink(club?: number, toPage = 1, days = nextWeek.value) {
