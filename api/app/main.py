@@ -21,5 +21,6 @@ app.include_router(catalog.router)
 app.include_router(events.router)
 app.include_router(auth.router)
 app.include_router(registrations.router)
+app.include_router(registrations.me_router)
 
 setup_admin(app)
