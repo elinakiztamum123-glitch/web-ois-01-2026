@@ -1,9 +1,11 @@
 from dataclasses import dataclass
 from datetime import datetime
 
+
 @dataclass(frozen=True)
 class SeatsChanged:
     event_id: int
+
 
 @dataclass(frozen=True)
 class EventRescheduled:
@@ -11,4 +13,10 @@ class EventRescheduled:
     starts_at: datetime
     ends_at: datetime
 
-DomainEvent = SeatsChanged | EventRescheduled
+
+@dataclass(frozen=True)
+class EventCancelled:
+    event_id: int
+
+
+DomainEvent = SeatsChanged | EventRescheduled | EventCancelled

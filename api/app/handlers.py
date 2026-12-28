@@ -4,7 +4,7 @@ from collections.abc import Callable
 from datetime import timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
-from app.domain_events import EventRescheduled
+from app.domain_events import EventCancelled, EventRescheduled
 
 if TYPE_CHECKING:
     from app.uow import UnitOfWork
@@ -27,7 +27,19 @@ def notify_participants_about_new_time(event: EventRescheduled, uow: UnitOfWork)
         )
 
 
+def notify_cancelled(event: EventCancelled, uow: UnitOfWork) -> None:
+    meeting = uow.events.get(event.event_id)
+    for _, user in uow.registrations.participants(event.event_id):
+        uow.outbox.add(
+            kind="event_cancelled",
+            recipient=user.email,
+            subject=f"Мероприятие отменено: {meeting.title}",
+            body=f"Мероприятие «{meeting.title}» отменено. Приходить не нужно.",
+        )
+
+
 # Обновление мест для SSE уже отправляет триггер PostgreSQL из практики 8.
 HANDLERS: dict[type, list[Callable[[Any, UnitOfWork], None]]] = {
     EventRescheduled: [notify_participants_about_new_time],
+    EventCancelled: [notify_cancelled],
 }

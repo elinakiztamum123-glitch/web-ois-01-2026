@@ -1,6 +1,10 @@
+import asyncio
+from datetime import timedelta
+
 import pytest
 from sqlalchemy import select
 
+from app.admin import EventAdmin
 from app.domain_events import EventRescheduled, SeatsChanged
 from app.errors import Conflict
 from app.models import Event, OutboxMessage, Registration
@@ -10,6 +14,68 @@ from tests.conftest import in_days
 
 def letters(session, kind):
     return session.scalars(select(OutboxMessage).where(OutboxMessage.kind == kind)).all()
+
+
+@pytest.mark.parametrize(
+    "who, code", [(None, 401), ("anna", 403), ("gleb", 403), ("admin", 204), ("irina", 204)]
+)
+def test_cancel_rights(client_for, make_event, world, session, who, code):
+    event = make_event(status="pending")
+    client = client_for(world[who] if who else None)
+    assert client.post(f"/api/events/{event.id}/cancel").status_code == code
+    session.refresh(event)
+    assert event.status == ("cancelled" if code == 204 else "pending")
+
+
+def test_cancel_once_and_release_room(client_for, world, make_event, session, add_registration):
+    event = make_event()
+    add_registration(event, world["anna"])
+    add_registration(event, world["boris"], "cancelled")
+    client = client_for(world["irina"])
+    url = f"/api/events/{event.id}/cancel"
+    assert client.post(url).status_code == 204
+    assert client.post(url).status_code == 409
+    assert [m.recipient for m in letters(session, "event_cancelled")] == [world["anna"].email]
+    response = client.post(
+        "/api/events",
+        json={
+            "title": "Другая лекция",
+            "club_id": event.club_id,
+            "room_id": event.room_id,
+            "starts_at": event.starts_at.isoformat(),
+            "ends_at": event.ends_at.isoformat(),
+            "capacity": 2,
+        },
+    )
+    assert response.status_code == 201, response.text
+
+
+@pytest.mark.parametrize("state,day", [("rejected", 1), ("published", -1)])
+def test_cannot_cancel(client_for, world, make_event, session, state, day):
+    event = make_event(status=state, starts_at=in_days(day, 18), ends_at=in_days(day, 20))
+    assert client_for(world["admin"]).post(f"/api/events/{event.id}/cancel").status_code == 409
+    session.refresh(event)
+    assert event.status == state
+
+
+def test_rescheduled_api_and_admin(client_for, world, make_event, session, add_registration):
+    event = make_event()
+    add_registration(event, world["anna"])
+    add_registration(event, world["boris"], "cancelled")
+    client = client_for(world["irina"])
+    url = f"/api/events/{event.id}"
+    assert client.patch(url, json={"title": "Новое название"}).status_code == 200
+    assert not letters(session, "event_rescheduled")
+    assert client.patch(url, json={"starts_at": in_days(1, 19).isoformat()}).status_code == 200
+    assert len(letters(session, "event_rescheduled")) == 1
+    changes = {"ends_at": event.ends_at + timedelta(hours=1)}
+    asyncio.run(EventAdmin().on_model_change(changes, event, False, None))
+    event.ends_at = changes["ends_at"]
+    session.commit()
+    messages = letters(session, "event_rescheduled")
+    assert len(messages) == 2
+    assert all(m.recipient == world["anna"].email and event.title in m.subject for m in messages)
+    assert any("21:00" in m.body for m in messages)
 
 
 def test_new_capacity_changes_seats(uow, world, make_event):

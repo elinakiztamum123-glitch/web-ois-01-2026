@@ -1,7 +1,50 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
 from sqlalchemy import select
 
 from app.models import OutboxMessage
-from app.outbox import MAX_ATTEMPTS, deliver_pending
+from app.outbox import MAX_ATTEMPTS, cleanup, deliver_pending
+
+URL = "/api/admin/outbox-stats"
+
+
+@pytest.mark.parametrize("who,code", [(None, 401), ("anna", 403), ("irina", 403)])
+def test_stats_restricted(client_for, world, who, code):
+    assert client_for(world[who] if who else None).get(URL).status_code == code
+
+
+def test_stats_and_cleanup(session, client_for, world):
+    client = client_for(world["admin"])
+    assert client.get(URL).json() == {"pending": 0, "exhausted": 0, "oldest_unsent_age_seconds": None}
+    now = datetime.now(timezone.utc)
+    old = now - timedelta(days=40)
+    for name, created, sent, attempts in [
+        ("waiting", now, None, 1),
+        ("exhausted", old, None, MAX_ATTEMPTS),
+        ("recent", old, now, 2),
+        ("delivered", old, old, 1),
+    ]:
+        session.add(
+            OutboxMessage(
+                kind="test",
+                recipient="a@example.com",
+                subject=name,
+                body="test",
+                created_at=created,
+                sent_at=sent,
+                attempts=attempts,
+            )
+        )
+    session.commit()
+    assert cleanup(session) == 1
+    assert set(session.scalars(select(OutboxMessage.subject))) == {"waiting", "exhausted", "recent"}
+    response = client.get(URL)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["pending"] == data["exhausted"] == 1
+    assert 40 * 86400 <= data["oldest_unsent_age_seconds"] < 40 * 86400 + 60
+
 
 class MemoryNotifier:
     def __init__(self, fail_times: int = 0) -> None:

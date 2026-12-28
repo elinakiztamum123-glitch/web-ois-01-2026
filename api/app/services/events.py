@@ -4,7 +4,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from pydantic import ValidationError
 
 from app.auth import can_manage, ensure_can_manage
-from app.domain_events import SeatsChanged, EventRescheduled
+from app.domain_events import SeatsChanged, EventRescheduled, EventCancelled
 from app.errors import NotFound, Conflict, Invalid
 from app.models import Event, User, Club
 from app.schemas import EventCreate
@@ -22,6 +22,19 @@ class EventService:
     def __init__(self, uow: UnitOfWork, now=utc_now) -> None:
         self.uow = uow
         self.now = now
+
+    def cancel(self, user, event_id: int):
+        meeting = self.uow.events.get(event_id, lock=True)
+        if meeting is None:
+            raise NotFound("Мероприятие не найдено")
+        ensure_can_manage(user, meeting.club)
+        if meeting.status not in ("pending", "published"):
+            raise Conflict("Можно отменить только опубликованное мероприятие или мероприятие на модерации")
+        if self.now() >= meeting.starts_at:
+            raise Conflict("Начавшееся мероприятие отменить нельзя")
+        meeting.status = "cancelled"
+        self.uow.record(EventCancelled(event_id))
+        self.uow.commit()
 
     def moderate(self, event_id: int, new_status: str):
         # Изменение и запись аудита фиксируются одной транзакцией в админке.

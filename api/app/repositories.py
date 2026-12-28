@@ -130,13 +130,13 @@ class OutboxRepository:
     def add(self, *, kind: str, recipient: str, subject: str, body: str) -> None:
         self.session.add(OutboxMessage(kind=kind, recipient=recipient, subject=subject, body=body))
 
-    def take_pending(self, limit: int, max_attempts: int) -> list[OutboxMessage]:
+    def take_pending(self, limit: int, max_attempts: int, *, skip_locked=True) -> list[OutboxMessage]:
         return list(
             self.session.scalars(
                 select(OutboxMessage)
                 .where(OutboxMessage.sent_at.is_(None), OutboxMessage.attempts < max_attempts)
                 .order_by(OutboxMessage.id)
                 .limit(limit)
-                .with_for_update(skip_locked=True)
+                .with_for_update(skip_locked=skip_locked)
             )
         )
