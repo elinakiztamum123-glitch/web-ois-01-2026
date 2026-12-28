@@ -13,7 +13,7 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 COPY pyproject.toml uv.lock .python-version ./
-RUN uv sync --frozen
+RUN uv sync --frozen --extra test
 RUN uv pip install --python /opt/venv/bin/python pip
 
 COPY . .

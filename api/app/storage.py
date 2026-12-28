@@ -1,3 +1,8 @@
+"""Хранилище в памяти.
+
+Данные живут, пока работает процесс: перезапуск сервера возвращает всё к начальному
+состоянию. Это временная замена базы данных.
+"""
 from datetime import datetime, timedelta, timezone
 from itertools import count
 
@@ -38,7 +43,12 @@ EVENTS = {
     },
 }
 
+_club_ids = count(start=len(CLUBS) + 1)
 _event_ids = count(start=len(EVENTS) + 1)
+
+
+def next_club_id() -> int:
+    return next(_club_ids)
 
 
 def next_event_id() -> int:

@@ -3,6 +3,8 @@ import type { EventItem } from '~/types/api'
 
 const route = useRoute()
 const config = useRuntimeConfig()
+const user = useUser()
+const canEdit = computed(() => !!event.value && canManageEvent(user.value, event.value.club_id))
 
 const { data: event, error, refresh } = await useFetch<EventItem>(() => `/api/events/${route.params.id}`)
 
@@ -16,11 +18,8 @@ if (error.value) {
   })
 }
 
-const STATUS: Record<string, string> = {
-  pending: 'На модерации',
-  rejected: 'Отклонено',
-  cancelled: 'Отменено',
-}
+const live = useLiveSeats()
+const eventStatus = computed(() => event.value && (live.value[event.value.id]?.status ?? event.value.status))
 
 const when = computed(() =>
     event.value ? `${formatDate(event.value.starts_at)}, ${formatTimeRange(event.value.starts_at, event.value.ends_at)}` : '',
@@ -63,6 +62,12 @@ useSeoMeta({
 
     <p class="event__description">{{ event.description }}</p>
 
-    <RegisterButton v-if="event.status === 'published'" :event="event" @changed="refresh()" />
+    <NuxtLink v-if="canEdit" class="button" :to="`/events/${event.id}/edit`">Изменить</NuxtLink>
+    <ClientOnly v-if="canEdit">
+      <EventParticipants :key="`${user?.id}-${event.id}`" :event-id="event.id" />
+    </ClientOnly>
+
+    <EventViewers :event-id="event.id" />
+    <RegisterButton v-if="eventStatus === 'published'" :event="event" @changed="refresh()" />
   </article>
 </template>

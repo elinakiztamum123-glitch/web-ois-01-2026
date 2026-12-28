@@ -1,17 +1,14 @@
-
 class DomainError(Exception):
-    def __init__(self, detail: str | list) -> None:
-        super().__init__(detail)
-        self.detail = detail
+    """Нарушение правила предметной области."""
+
 
 class NotFound(DomainError):
-    """Такого объекта нету или он не показывается пользователю"""
+    pass
 
-class Forbidden(DomainError):
-    """Объект есть, но доступ запрещен пользователю"""
 
 class Conflict(DomainError):
-    """Действи нарушает бизнес правило"""
+    pass
+
 
 class Invalid(DomainError):
-    """Данные не прошли проверку"""
+    pass

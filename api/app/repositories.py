@@ -1,15 +1,13 @@
 from datetime import datetime
-from typing import Any
 
 from sqlalchemy import select, func
-from sqlalchemy.orm import Session, selectinload, with_expression
+from sqlalchemy.orm import Session, selectinload
 
-from app.models import Club, Room, Registration, Event, User, OutboxMessage, FREE_SEATS
+from app.models import Club, Room, Registration, Event, User, OutboxMessage
 
 FOR_READ = (
     selectinload(Event.club),
     selectinload(Event.room),
-    with_expression(Event.free_seats, FREE_SEATS)
 )
 ACTIVE = ("pending", "published")
 
@@ -48,14 +46,20 @@ class EventRepository:
             self,
             *,
             club_id: int | None,
+            room_id: int | None,
+            q: str | None,
             starts_from: datetime | None,
             starts_before: datetime | None,
             offset: int,
             limit: int
-    ) -> tuple[list[Event], Any | None]:
+    ) -> tuple[list[Event], int]:
         query = select(Event).where(Event.status == "published")
         if club_id is not None:
             query = query.where(Event.club_id == club_id)
+        if room_id is not None:
+            query = query.where(Event.room_id == room_id)
+        if q is not None:
+            query = query.where(Event.title.icontains(q, autoescape=True))
         if starts_from is not None:
             query = query.where(Event.starts_at >= starts_from)
         if starts_before is not None:
@@ -102,7 +106,7 @@ class RegistrationRepository:
             select(Registration, User)
             .join(User, User.id == Registration.user_id)
             .where(Registration.event_id == event_id, Registration.status == "active")
-            .order_by(Registration.created_at)
+            .order_by(Registration.created_at, Registration.id)
         ).all()
         return [(registration, user) for registration, user in rows]
 
@@ -112,7 +116,7 @@ class RegistrationRepository:
             .join(Event, Event.id == Registration.event_id)
             .where(Registration.user_id == user_id, Registration.status == "active")
             .options(selectinload(Event.club), selectinload(Event.room))
-            .order_by(Event.starts_at)
+            .order_by(Event.starts_at, Event.id)
         ).all()
         return [(registration_id, event) for registration_id, event in rows]
 

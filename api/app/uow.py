@@ -31,10 +31,10 @@ class UnitOfWork:
     def commit(self) -> None:
         with self._constraints():
             self.session.flush()
-            self._dispatch()
+            self.dispatch()
             self.session.commit()
 
-    def _dispatch(self) -> None:
+    def dispatch(self) -> None:
         while self.recorded:
             event = self.recorded.pop(0)
             for handler in HANDLERS.get(type(event), []):

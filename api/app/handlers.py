@@ -4,16 +4,12 @@ from collections.abc import Callable
 from datetime import timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
-from app.domain_events import EventRescheduled, SeatsChanged
-from app.live import notify_seats
+from app.domain_events import EventRescheduled
 
 if TYPE_CHECKING:
     from app.uow import UnitOfWork
 
 TOMSK = timezone(timedelta(hours=7))
-
-def publish_seats(event: SeatsChanged, uow: UnitOfWork) -> None:
-    notify_seats(uow.session, event.event_id)
 
 def notify_participants_about_new_time(event: EventRescheduled, uow: UnitOfWork) -> None:
     meeting = uow.events.get(event.event_id)
@@ -30,7 +26,8 @@ def notify_participants_about_new_time(event: EventRescheduled, uow: UnitOfWork)
             ),
         )
 
+
+# Обновление мест для SSE уже отправляет триггер PostgreSQL из практики 8.
 HANDLERS: dict[type, list[Callable[[Any, UnitOfWork], None]]] = {
-    SeatsChanged: [publish_seats],
-    EventRescheduled: [notify_participants_about_new_time]
+    EventRescheduled: [notify_participants_about_new_time],
 }

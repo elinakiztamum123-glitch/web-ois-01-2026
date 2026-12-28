@@ -3,23 +3,17 @@ from typing import Annotated
 from fastapi import Depends
 
 from app.db import SessionDep
-from app.services.events import EventService
-from app.services.registrations import RegistrationService
 from app.uow import UnitOfWork
+from app.services.events import EventService, utc_now
+from app.services.registrations import RegistrationService
 
 
-def get_uow(session: SessionDep) -> UnitOfWork:
-    return UnitOfWork(session)
+def get_event_service(session: SessionDep) -> EventService:
+    return EventService(UnitOfWork(session), now=utc_now)
 
 
-UowDep = Annotated[UnitOfWork, Depends(get_uow)]
-
-
-def get_event_service(uow: UowDep) -> EventService:
-    return EventService(uow)
-
-def get_registration_service(uow: UowDep)-> RegistrationService:
-    return RegistrationService(uow)
+def get_registration_service(session: SessionDep) -> RegistrationService:
+    return RegistrationService(UnitOfWork(session), now=utc_now)
 
 
 EventServiceDep = Annotated[EventService, Depends(get_event_service)]

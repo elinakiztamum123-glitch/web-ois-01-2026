@@ -3,7 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, status
 
-from app.auth import CurrentUser,  OptionalUser
+from app.auth import CurrentUser, OptionalUser
 from app.deps import EventServiceDep
 from app.schemas import ErrorResponse, EventCreate, EventPage, EventRead, EventUpdate
 
@@ -17,16 +17,26 @@ FORBIDDEN = {
 }
 
 
-@router.get("", response_model=EventPage, summary="Афиша")
+@router.get("", response_model=EventPage, summary="Афиша",
+            description="Опубликованные мероприятия по времени начала. Фильтры можно сочетать.",
+            responses={422: {"model": ErrorResponse, "description": "Некорректные параметры поиска"}})
 def list_events(
-    service: EventServiceDep,
-    club_id: Annotated[int | None, Query(description="Только мероприятия этого клуба")] = None,
-    date_from: Annotated[date | None, Query(description="Начиная с даты, включительно")] = None,
-    date_to: Annotated[date | None, Query(description="По дату, включительно")] = None,
-    page: Annotated[int, Query(ge=1, description="Номер страницы")] = 1,
-    size: Annotated[int, Query(ge=1, le=100, description="Мероприятий на странице")] = 20,
+        service: EventServiceDep,
+        club_id: Annotated[int | None, Query(description="Только мероприятия этого клуба")] = None,
+        room_id: Annotated[int | None, Query(title="Аудитория", description="Только мероприятия указанной аудитории")] = None,
+        q: Annotated[
+            str | None,
+            Query(min_length=2, max_length=50, title="Поиск по названию",
+                  description="Подстрока в названии мероприятия без учёта регистра"),
+        ] = None,
+        date_from: Annotated[date | None, Query(description="Начиная с даты, включительно")] = None,
+        date_to: Annotated[date | None, Query(description="По дату, включительно")] = None,
+        page: Annotated[int, Query(ge=1, description="Номер страницы")] = 1,
+        size: Annotated[int, Query(ge=1, le=100, description="Мероприятий на странице")] = 20,
 ):
-    items, total = service.list_published(club_id=club_id, date_from=date_from, date_to=date_to, page=page, size=size)
+    items, total = service.list_published(
+        club_id=club_id, room_id=room_id, q=q, date_from=date_from, date_to=date_to, page=page, size=size
+    )
     return {"items": items, "total": total, "page": page, "size": size}
 
 

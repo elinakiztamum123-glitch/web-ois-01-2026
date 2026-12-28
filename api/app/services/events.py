@@ -14,17 +14,35 @@ logger = logging.getLogger("app.events")
 
 TOMSK = timezone(timedelta(hours=7))
 
+def utc_now():
+    return datetime.now(timezone.utc)
+
+
 class EventService:
-    def __init__(self, uow: UnitOfWork) -> None:
+    def __init__(self, uow: UnitOfWork, now=utc_now) -> None:
         self.uow = uow
+        self.now = now
+
+    def moderate(self, event_id: int, new_status: str):
+        # Изменение и запись аудита фиксируются одной транзакцией в админке.
+        event = self.uow.events.get(event_id, lock=True)
+        if event is None:
+            raise NotFound("Мероприятие не найдено")
+        if event.status != "pending" or new_status not in ("published", "rejected"):
+            raise Conflict("Можно только опубликовать или отклонить мероприятие на модерации")
+        if new_status == "published" and self.now() >= event.starts_at:
+            raise Conflict("Нельзя опубликовать мероприятие, которое уже началось")
+        event.status = new_status
+        return event
 
     def list_published(
-            self, *, club_id: int | None, date_from: date | None, date_to: date | None, page: int, size: int
+            self, *, club_id: int | None, room_id: int | None, q: str | None,
+            date_from: date | None, date_to: date | None, page: int, size: int
     ) -> tuple[list[Event], int]:
         starts_from = datetime.combine(date_from, time.min, TOMSK) if date_from else None
         starts_before = datetime.combine(date_to + timedelta(days=1), time.min, TOMSK) if date_to else None
         return self.uow.events.published_page(
-            club_id=club_id, starts_from=starts_from, starts_before=starts_before,
+            club_id=club_id, room_id=room_id, q=q, starts_from=starts_from, starts_before=starts_before,
             offset=(page - 1) * size, limit=size,
         )
 

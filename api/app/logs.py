@@ -6,7 +6,9 @@ from contextvars import ContextVar
 from time import perf_counter
 from uuid import uuid4
 
-from app.settings import Settings
+from starlette.responses import JSONResponse
+
+from app.settings import settings
 
 request_id_var: ContextVar[str] = ContextVar("request_id", default="-")
 
@@ -34,23 +36,26 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(data, ensure_ascii=False, default=str)
 
 
-def setup_logging(settings: Settings) -> None:
+def log_handler() -> logging.Handler:
     handler = logging.StreamHandler(sys.stdout)
     handler.addFilter(RequestIdFilter())
     if settings.log_format == "json":
         handler.setFormatter(JsonFormatter())
     else:
         handler.setFormatter(
-            logging.Formatter("%(asctime)s %(levelname)-7s [%(request_id)s] %(name)s: %(message)s", "%H:%M:%S")
+            logging.Formatter(
+                "%(asctime)s %(levelname)-7s [%(request_id)s] %(name)s: %(message)s", "%H:%M:%S"
+            )
         )
 
-    root = logging.getLogger()
-    root.handlers[:] = [handler]
-    root.setLevel(settings.log_level)
+    return handler
 
+
+def setup_logging() -> None:
+    logger = logging.getLogger("app")
+    logger.handlers[:] = [log_handler()]
+    logger.setLevel(settings.log_level)
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
-    if settings.sql_echo:
-        logging.getLogger("sqlalchemy.engine").setLevel(logging.INFO)
 
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
@@ -67,16 +72,23 @@ class RequestLogMiddleware:
             return
 
         incoming = dict(scope["headers"]).get(b"x-request-id", b"").decode("latin-1")
-        request_id = incoming if _SAFE_ID.match(incoming) else uuid4().hex[:12]
+        request_id = incoming if _SAFE_ID.fullmatch(incoming) else uuid4().hex[:12]
         token = request_id_var.set(request_id)
         started = perf_counter()
 
+        response_started = False
+
         async def send_with_id(message):
+            nonlocal response_started
             if message["type"] == "http.response.start":
+                response_started = True
                 message["headers"] = [*message.get("headers", []), (b"x-request-id", request_id.encode())]
                 access_log.info(
                     "%s %s → %s за %d мс",
-                    scope["method"], scope["path"], message["status"], (perf_counter() - started) * 1000,
+                    scope["method"],
+                    scope["path"],
+                    message["status"],
+                    (perf_counter() - started) * 1000,
                     extra={
                         "method": scope["method"],
                         "path": scope["path"],
@@ -88,5 +100,11 @@ class RequestLogMiddleware:
 
         try:
             await self.app(scope, receive, send_with_id)
+        except Exception:
+            access_log.exception("Необработанная ошибка %s %s", scope["method"], scope["path"])
+            if response_started:
+                raise
+            response = JSONResponse({"detail": "Internal Server Error"}, status_code=500)
+            await response(scope, receive, send_with_id)
         finally:
             request_id_var.reset(token)

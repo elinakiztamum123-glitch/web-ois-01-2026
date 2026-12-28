@@ -1,12 +1,12 @@
 import logging
-from datetime import datetime, timezone
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, HTTPException, status
 
-from app.auth import CurrentUser
+from app.auth import CurrentUser, OptionalUser
 from app.deps import RegistrationServiceDep
 from app.schemas import ErrorResponse, Participant, RegistrationRead
 
+logger = logging.getLogger("app.registrations")
 router = APIRouter(prefix="/api/events/{event_id}/registrations", tags=["Записи"])
 
 UNAUTHORIZED = {401: {"model": ErrorResponse, "description": "Не выполнен вход"}}
@@ -24,7 +24,13 @@ NOT_FOUND = {404: {"model": ErrorResponse, "description": "Мероприяти�
     },
     summary="Записаться на мероприятие",
 )
-def register(event_id: int, user: CurrentUser, service: RegistrationServiceDep):
+def register(event_id: int, user: OptionalUser, service: RegistrationServiceDep):
+    if user is None:
+        logger.warning(
+            "Отказ в записи event_id=%s user_id=None reason=unauthorized", event_id,
+            extra={"action": "register_rejected", "event_id": event_id, "user_id": None, "reason": "unauthorized"},
+        )
+        raise HTTPException(401, "Нужно войти в систему")
     return service.register(user, event_id)
 
 
@@ -41,15 +47,10 @@ def register(event_id: int, user: CurrentUser, service: RegistrationServiceDep):
 def list_participants(event_id: int, user: CurrentUser, service: RegistrationServiceDep):
     return service.participants(user, event_id)
 
-@router.delete(
-    "/me",
-    status_code=status.HTTP_204_NO_CONTENT,
-    responses={
-        **UNAUTHORIZED,
-        404: {"model": ErrorResponse, "description": "Активной записи нет"},
-        409: {"model": ErrorResponse, "description": "Мероприятие уже началось (BR-5)"},
-    },
-    summary="Отменить свою запись",
-)
-def cancel_my_registration(event_id: int, user: CurrentUser, service: RegistrationServiceDep):
+
+@router.delete("/me", status_code=204, responses={
+    **UNAUTHORIZED, 404: {"model": ErrorResponse, "description": "Активной записи нет"},
+    409: {"model": ErrorResponse, "description": "Мероприятие уже началось"},
+}, summary="Отменить свою запись")
+def cancel_registration(event_id: int, user: CurrentUser, service: RegistrationServiceDep):
     service.cancel(user, event_id)

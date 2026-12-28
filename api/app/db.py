@@ -6,11 +6,11 @@ from fastapi import Depends
 from sqlalchemy import BigInteger, DateTime, MetaData, Text, create_engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+
 from app.settings import settings
 
 DATABASE_URL = settings.database_url
-
-engine = create_engine(DATABASE_URL)
+engine = create_engine(DATABASE_URL, echo=settings.sql_echo)
 
 SessionLocal = sessionmaker(engine, expire_on_commit=False)
 
