@@ -7,6 +7,8 @@ from fastapi.responses import JSONResponse
 from app.errors import Conflict, DomainError, Invalid, NotFound
 
 from app.live import hub
+from app.notifier import LogNotifier
+from app.outbox import run_outbox
 from app.logs import RequestLogMiddleware, setup_logging
 from app.routers import auth, registrations, catalog, events, me, system, live
 from app.admin import setup_admin
@@ -23,11 +25,13 @@ TAGS = [
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     listener = asyncio.create_task(hub.listen())
+    delivery = asyncio.create_task(run_outbox(LogNotifier()))
     try:
         yield
     finally:
         listener.cancel()
-        await asyncio.gather(listener, return_exceptions=True)
+        delivery.cancel()
+        await asyncio.gather(listener, delivery, return_exceptions=True)
 
 app = FastAPI(
     lifespan=lifespan,
