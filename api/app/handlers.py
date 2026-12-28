@@ -4,7 +4,7 @@ from collections.abc import Callable
 from datetime import timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
-from app.domain_events import EventCancelled, EventRescheduled
+from app.domain_events import EventCancelled, EventRescheduled, SeatsChanged
 
 if TYPE_CHECKING:
     from app.uow import UnitOfWork
@@ -38,8 +38,25 @@ def notify_cancelled(event: EventCancelled, uow: UnitOfWork) -> None:
         )
 
 
+def notify_full(event: SeatsChanged, uow: UnitOfWork) -> None:
+    meeting = uow.events.get(event.event_id)
+    if meeting.status != "published" or uow.registrations.count_active(event.event_id) != meeting.capacity:
+        return
+    if not uow.outbox.claim_full_notice(event.event_id):
+        return
+    for user in meeting.club.organizers:
+        if user.role == "organizer":
+            uow.outbox.add(
+                kind="event_full",
+                recipient=user.email,
+                subject=f"Мест не осталось: {meeting.title}",
+                body=f"Все места на мероприятие «{meeting.title}» заняты.",
+            )
+
+
 # Обновление мест для SSE уже отправляет триггер PostgreSQL из практики 8.
 HANDLERS: dict[type, list[Callable[[Any, UnitOfWork], None]]] = {
+    SeatsChanged: [notify_full],
     EventRescheduled: [notify_participants_about_new_time],
     EventCancelled: [notify_cancelled],
 }

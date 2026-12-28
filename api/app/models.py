@@ -205,3 +205,11 @@ class OutboxMessage(Base):
     attempts: Mapped[int] = mapped_column(Integer, server_default="0")
     last_error: Mapped[str | None]
     sent_at: Mapped[datetime | None]
+
+
+class FullNotice(Base):
+    __tablename__ = "full_notices"
+
+    event_id: Mapped[int] = mapped_column(
+        ForeignKey("events.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
+    )

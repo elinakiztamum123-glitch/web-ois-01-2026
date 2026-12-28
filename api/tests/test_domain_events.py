@@ -78,6 +78,22 @@ def test_rescheduled_api_and_admin(client_for, world, make_event, session, add_r
     assert any("21:00" in m.body for m in messages)
 
 
+def test_last_seat_only_once(client_for, world, make_event, session):
+    event = make_event()
+    url = f"/api/events/{event.id}/registrations"
+    anna = client_for(world["anna"])
+    assert anna.post(url).status_code == 201
+    assert not letters(session, "event_full")
+    assert client_for(world["boris"]).post(url).status_code == 201
+    messages = letters(session, "event_full")
+    assert [(m.recipient, m.subject) for m in messages] == [
+        (world["irina"].email, f"Мест не осталось: {event.title}")
+    ]
+    assert anna.delete(url + "/me").status_code == 204
+    assert anna.post(url).status_code == 201
+    assert len(letters(session, "event_full")) == 1
+
+
 def test_new_capacity_changes_seats(uow, world, make_event):
     event = make_event(capacity=1)
     EventService(uow).update(world["irina"], event.id, {"capacity": 2})

@@ -32,6 +32,18 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name=op.f("outbox_pkey")),
     )
 
+    op.create_table(
+        "full_notices",
+        sa.Column(
+            "event_id",
+            sa.BigInteger(),
+            sa.ForeignKey("events.id", ondelete="CASCADE"),
+            primary_key=True,
+            autoincrement=False,
+        ),
+    )
+
 
 def downgrade() -> None:
+    op.drop_table("full_notices")
     op.drop_table("outbox")

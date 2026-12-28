@@ -1,9 +1,10 @@
 from datetime import datetime
 
 from sqlalchemy import select, func
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, selectinload
 
-from app.models import Club, Room, Registration, Event, User, OutboxMessage
+from app.models import Club, Room, Registration, Event, User, OutboxMessage, FullNotice
 
 FOR_READ = (
     selectinload(Event.club),
@@ -129,6 +130,14 @@ class OutboxRepository:
 
     def add(self, *, kind: str, recipient: str, subject: str, body: str) -> None:
         self.session.add(OutboxMessage(kind=kind, recipient=recipient, subject=subject, body=body))
+
+    def claim_full_notice(self, event_id: int) -> bool:
+        return self.session.scalar(
+            insert(FullNotice)
+            .values(event_id=event_id)
+            .on_conflict_do_nothing()
+            .returning(FullNotice.event_id)
+        ) is not None
 
     def take_pending(self, limit: int, max_attempts: int, *, skip_locked=True) -> list[OutboxMessage]:
         return list(
