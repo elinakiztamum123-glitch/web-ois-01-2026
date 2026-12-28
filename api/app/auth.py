@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timedelta, timezone
 from math import ceil
 from typing import Annotated
@@ -9,6 +10,9 @@ from sqlalchemy.orm import Session
 from app.db import SessionDep
 from app.models import User, AuthSession, Club, FailedLogin
 from app.security import SESSION_COOKIE, token_digest, verify_password
+
+logger = logging.getLogger("app.auth")
+
 
 def get_optional_user(request: Request, session: SessionDep) -> User | None:
     token = request.cookies.get(SESSION_COOKIE)
@@ -33,10 +37,14 @@ def get_current_user(user: OptionalUser) -> User:
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
+def can_manage(user: User | None, club: Club) -> bool:
+    if user is None:
+        return False
+    return user.role == "admin" or (user.role == "organizer" and club in user.clubs)
+
+
 def ensure_can_manage(user: User, club: Club) -> None:
-    if user.role == "admin":
-        return
-    if user.role == "organizer" and club in user.clubs:
+    if can_manage(user, club):
         return
     raise HTTPException(status.HTTP_403_FORBIDDEN, f"Вы не организатор клуба «{club.name}»")
 
@@ -56,12 +64,14 @@ def authenticate_login(session: Session, email: str, password: str, admin_only: 
     count, oldest = session.execute(select(func.count(FailedLogin.id), func.min(FailedLogin.created_at))
                                    .where(FailedLogin.email == email)).one()
     if count >= 5:
+        logger.warning("Превышен лимит входа email=%r", email, extra={"email": email})
         minutes = ceil((oldest + window - now).total_seconds() / 60)
         raise HTTPException(429, f"Слишком много попыток, попробуйте через {minutes} минут")
     user = session.scalar(select(User).where(func.lower(User.email) == email))
     valid = verify_password(user.password_hash if user else None, password)
     if valid and user.is_active and (not admin_only or user.role == "admin"):
         return user
+    logger.warning("Неудачный вход email=%r", email, extra={"email": email})
     session.add(FailedLogin(email=email))
     session.commit()
     return None

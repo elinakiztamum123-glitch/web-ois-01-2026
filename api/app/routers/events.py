@@ -1,33 +1,46 @@
 from datetime import date, datetime, time, timedelta, timezone
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, selectinload
 
-from app.auth import CurrentUser, OptionalUser, ensure_can_manage
+from app.auth import CurrentUser, OptionalUser, can_manage, ensure_can_manage
 from app.db import SessionDep, violated_constraint
 from app.models import Club, Event, Room
 from app.schemas import ErrorResponse, EventCreate, EventPage, EventRead, EventUpdate
 
 router = APIRouter(prefix="/api/events", tags=["Мероприятия"])
+logger = logging.getLogger("app.events")
 
 NOT_FOUND = {404: {"model": ErrorResponse, "description": "Мероприятие не найдено"}}
 CONFLICT = {409: {"model": ErrorResponse, "description": "Нарушено бизнес-правило (BR-1, BR-6)"}}
-
 FORBIDDEN = {
     401: {"model": ErrorResponse, "description": "Не выполнен вход"},
     403: {"model": ErrorResponse, "description": "Нет прав на мероприятия этого клуба (BR-8)"},
 }
 
-TOMSK = timezone(timedelta(hours=7))  # часовой пояс вуза: границы дат в фильтрах
-ACTIVE = ("pending", "published")     # статусы, при которых мероприятие держит аудиторию
+TOMSK = timezone(timedelta(hours=7))
+ACTIVE = ("pending", "published")
+
+FOR_READ = (
+    selectinload(Event.club),
+    selectinload(Event.room),
+)
 
 
 def get_event_or_404(session: Session, event_id: int) -> Event:
     event = session.get(Event, event_id)
+    if event is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Мероприятие не найдено")
+    return event
+
+
+def load_for_read(session: Session, event_id: int) -> Event:
+    event = session.get(Event, event_id, options=FOR_READ, populate_existing=True)
     if event is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Мероприятие не найдено")
     return event
@@ -52,7 +65,7 @@ def check_business_rules(session: Session, data: dict, event_id: int | None = No
         Event.status.in_(ACTIVE),
         Event.starts_at < data["ends_at"],
         Event.ends_at > data["starts_at"],
-        )
+    )
     if event_id is not None:
         query = query.where(Event.id != event_id)
     other = session.scalars(query.limit(1)).first()
@@ -108,20 +121,18 @@ def list_events(
         next_day = date_to + timedelta(days=1)
         query = query.where(Event.starts_at < datetime.combine(next_day, time.min, TOMSK))
 
-    total = session.scalar(select(func.count()).select_from(query.with_only_columns(Event.id).subquery()))
+    total = session.scalar(select(func.count()).select_from(query.subquery()))
     items = session.scalars(
-        query.options(joinedload(Event.club), joinedload(Event.room)).order_by(Event.starts_at, Event.id).offset((page - 1) * size).limit(size)
+        query.options(*FOR_READ).order_by(Event.starts_at, Event.id).offset((page - 1) * size).limit(size)
     ).all()
     return {"items": items, "total": total, "page": page, "size": size}
 
 
 @router.get("/{event_id}", response_model=EventRead, responses=NOT_FOUND, summary="Одно мероприятие")
-def get_event(event_id: int, session: SessionDep, user: OptionalUser):
-    event = get_event_or_404(session, event_id)
-    if event.status != "published":
-        if user is None or not (user.role == "admin" or
-                                (user.role == "organizer" and event.club in user.clubs)):
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Мероприятие не найдено")
+def get_event(event_id: int, user: OptionalUser, session: SessionDep):
+    event = load_for_read(session, event_id)
+    if event.status != "published" and not can_manage(user, event.club):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Мероприятие не найдено")
     return event
 
 
@@ -129,7 +140,7 @@ def get_event(event_id: int, session: SessionDep, user: OptionalUser):
     "",
     response_model=EventRead,
     status_code=status.HTTP_201_CREATED,
-    responses=CONFLICT,
+    responses={**CONFLICT, **FORBIDDEN},
     summary="Создать мероприятие",
 )
 def create_event(payload: EventCreate, user: CurrentUser, session: SessionDep):
@@ -139,13 +150,15 @@ def create_event(payload: EventCreate, user: CurrentUser, session: SessionDep):
     event = Event(**data, author=user)
     session.add(event)
     commit_or_409(session)
-    return event
+    logger.info("Создано мероприятие %s «%s», клуб %s", event.id, event.title, club.id,
+                extra={"action": "event_created", "event_id": event.id, "club_id": club.id, "user_id": user.id})
+    return load_for_read(session, event.id)
 
 
 @router.patch(
     "/{event_id}",
     response_model=EventRead,
-    responses={**NOT_FOUND, **CONFLICT},
+    responses={**NOT_FOUND, **CONFLICT, **FORBIDDEN},
     summary="Изменить мероприятие",
 )
 def update_event(event_id: int, payload: EventUpdate, user: CurrentUser, session: SessionDep):
@@ -162,13 +175,13 @@ def update_event(event_id: int, payload: EventUpdate, user: CurrentUser, session
     for name, value in checked.items():
         setattr(event, name, value)
     commit_or_409(session)
-    return event
+    return load_for_read(session, event_id)
 
 
 @router.delete(
     "/{event_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    responses=NOT_FOUND,
+    responses={**NOT_FOUND, **FORBIDDEN},
     summary="Удалить мероприятие",
 )
 def delete_event(event_id: int, user: CurrentUser, session: SessionDep):
