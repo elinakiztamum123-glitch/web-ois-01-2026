@@ -23,6 +23,7 @@ from app.db import engine, get_session
 from app.main import app
 from app.models import Club, Event, Registration, Room, User
 from app.security import hash_password
+from app.uow import UnitOfWork
 
 assert engine.url == TEST_DB, "API должен использовать временную тестовую базу"
 
@@ -56,6 +57,11 @@ def session(database):
     db.close()
     transaction.rollback()
     connection.close()
+
+
+@pytest.fixture
+def uow(session):
+    return UnitOfWork(session)
 
 
 @pytest.fixture
