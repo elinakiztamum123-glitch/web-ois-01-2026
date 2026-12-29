@@ -1,8 +1,13 @@
 from typing import Annotated
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Path, status
 
-from app import storage
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session
+
+from app.db import SessionDep
+from app.models import Club as ClubModel, Event, Room as RoomModel
 from app.schemas import Club, ClubCreate, ErrorResponse, Room
 
 router = APIRouter(prefix="/api", tags=["Справочники"])
@@ -14,15 +19,16 @@ INVALID = {422: {"model": ErrorResponse, "description": "Некорректны�
 NAME_CONFLICT = {409: {"model": ErrorResponse, "description": "Название клуба уже занято"}}
 
 
-def check_club_name(name: str, club_id: int | None = None) -> None:
-    for club in storage.CLUBS.values():
-        if club["id"] != club_id and club["name"].casefold() == name.casefold():
+def check_club_name(session: Session, name: str, club_id: int | None = None) -> None:
+    session.execute(text("LOCK TABLE clubs IN SHARE ROW EXCLUSIVE MODE"))
+    for existing_id, existing_name in session.execute(select(ClubModel.id, ClubModel.name)):
+        if existing_id != club_id and existing_name.casefold() == name.casefold():
             raise HTTPException(status.HTTP_409_CONFLICT, "Название клуба уже занято")
 
 
 @router.get("/clubs", response_model=list[Club], summary="Клубы")
-def list_clubs():
-    return list(storage.CLUBS.values())
+def list_clubs(session: SessionDep):
+    return session.scalars(select(ClubModel).order_by(ClubModel.name)).all()
 
 
 @router.get(
@@ -31,8 +37,8 @@ def list_clubs():
     responses=NOT_FOUND,
     summary="Один клуб",
 )
-def get_club(club_id: ClubId):
-    club = storage.CLUBS.get(club_id)
+def get_club(club_id: ClubId, session: SessionDep):
+    club = session.get(ClubModel, club_id)
     if club is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Клуб не найден")
     return club
@@ -42,11 +48,12 @@ def get_club(club_id: ClubId):
     "/clubs", response_model=Club, status_code=status.HTTP_201_CREATED,
     responses={**NAME_CONFLICT, **INVALID}, summary="Создать клуб",
 )
-async def create_club(payload: ClubCreate):
+def create_club(payload: ClubCreate, session: SessionDep):
     """Создаёт клуб с уникальным названием. Регистр букв не влияет на проверку."""
-    check_club_name(payload.name)
-    club = {"id": storage.next_club_id(), "name": payload.name}
-    storage.CLUBS[club["id"]] = club
+    check_club_name(session, payload.name)
+    club = ClubModel(name=payload.name, slug=uuid4().hex)
+    session.add(club)
+    session.commit()
     return club
 
 
@@ -54,11 +61,12 @@ async def create_club(payload: ClubCreate):
     "/clubs/{club_id}", response_model=Club,
     responses={**NOT_FOUND, **NAME_CONFLICT, **INVALID}, summary="Переименовать клуб",
 )
-async def rename_club(club_id: ClubId, payload: ClubCreate):
+def rename_club(club_id: ClubId, payload: ClubCreate, session: SessionDep):
     """Меняет название клуба. Название другого клуба использовать нельзя."""
-    club = get_club(club_id)
-    check_club_name(payload.name, club_id)
-    club["name"] = payload.name
+    club = get_club(club_id, session)
+    check_club_name(session, payload.name, club_id)
+    club.name = payload.name
+    session.commit()
     return club
 
 
@@ -67,15 +75,18 @@ async def rename_club(club_id: ClubId, payload: ClubCreate):
     responses={**NOT_FOUND, **INVALID, 409: {"model": ErrorResponse, "description": "У клуба есть мероприятия"}},
     summary="Удалить клуб",
 )
-async def delete_club(club_id: ClubId):
+def delete_club(club_id: ClubId, session: SessionDep):
     """Удаляет клуб без мероприятий. При отказе сообщает число связанных мероприятий."""
-    get_club(club_id)
-    total = sum(event["club_id"] == club_id for event in storage.EVENTS.values())
+    club = session.get(ClubModel, club_id, with_for_update=True)
+    if club is None:
+        raise HTTPException(404, "Клуб не найден")
+    total = session.scalar(select(func.count()).select_from(Event).where(Event.club_id == club_id))
     if total:
         raise HTTPException(status.HTTP_409_CONFLICT, f"Нельзя удалить клуб. Связанных мероприятий: {total}")
-    del storage.CLUBS[club_id]
+    session.delete(club)
+    session.commit()
 
 
 @router.get("/rooms", response_model=list[Room], summary="Аудитории")
-def list_rooms():
-    return list(storage.ROOMS.values())
+def list_rooms(session: SessionDep):
+    return session.scalars(select(RoomModel).order_by(RoomModel.name)).all()
