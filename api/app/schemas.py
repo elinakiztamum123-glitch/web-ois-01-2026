@@ -98,6 +98,7 @@ class UserRead(BaseModel):
     email: str
     full_name: str
     role: str
+    clubs: list[Club]
 
 class RegisterRequest(BaseModel):
     email: EmailStr = Field(examples=["new.student@tsu.ru"])
@@ -114,7 +115,10 @@ class PasswordChange(BaseModel):
 
 
 class MyRegistration(BaseModel):
+    registration_id: int
     event_id: int
     title: str
     starts_at: AwareDatetime
-    room: str
+    ends_at: AwareDatetime
+    club: Club
+    room: Room

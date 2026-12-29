@@ -33,3 +33,21 @@ export interface EventPage {
   page: number
   size: number
 }
+
+export interface User {
+  id: number
+  email: string
+  full_name: string
+  role: 'student' | 'organizer' | 'admin'
+  clubs: Club[]
+}
+
+export interface MyRegistration {
+  registration_id: number
+  event_id: number
+  title: string
+  starts_at: string
+  ends_at: string
+  club: Club
+  room: Room
+}
