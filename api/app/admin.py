@@ -1,4 +1,3 @@
-import os
 from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI
@@ -15,9 +14,10 @@ from wtforms import SelectField
 from app.auth import authenticate_login
 from app.db import SessionLocal, engine
 from app.models import AuditLog, AuthSession, Club, Event, Registration, Room, User
+from app.settings import settings
 from app.security import SESSION_TTL, new_session_token, token_digest
 
-SECRET_KEY = os.environ.get("SECRET_KEY", "dev-only-not-a-secret")
+SECRET_KEY = settings.secret_key
 
 TOMSK = timezone(timedelta(hours=7))
 STATUSES = [

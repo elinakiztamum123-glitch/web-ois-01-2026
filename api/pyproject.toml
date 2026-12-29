@@ -8,11 +8,19 @@ dependencies = [
     "argon2-cffi>=25.1.0",
     "fastapi[standard]==0.143.0",
     "pedantic==3.0.5",
+    "pydantic-settings==2.16.2",
     "psycopg[binary]>=3.3.6",
     "sqladmin>=0.32.0",
     "sqlalchemy[asyncio]>=2.1.6",
     "itsdangerous>=2.2.0",
 ]
+
+[project.optional-dependencies]
+test = ["pytest==9.1.1", "pytest-cov==7.1.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: конкурентная запись на последнее место"]
 
 [build-system]
 requires = ["setuptools>=68"]

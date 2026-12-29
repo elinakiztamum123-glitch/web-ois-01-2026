@@ -1,10 +1,11 @@
 import hashlib
-import os
 import secrets
 from datetime import timedelta
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError, InvalidHashError
+
+from app.settings import settings
 
 hasher = PasswordHasher()
 
@@ -12,7 +13,7 @@ _DUMMY_HASH = hasher.hash("dummy password")
 
 SESSION_COOKIE = "session"
 SESSION_TTL = timedelta(days=14)
-COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "1") == "1"
+COOKIE_SECURE = settings.cookie_secure
 
 def hash_password(password: str) -> str:
     return hasher.hash(password)
