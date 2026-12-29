@@ -1,7 +1,10 @@
 import asyncio
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from app.errors import Conflict, DomainError, Invalid, NotFound
 
 from app.live import hub
 from app.logs import RequestLogMiddleware, setup_logging
@@ -29,13 +32,19 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     lifespan=lifespan,
     title="WEB-ОИС API",
-    description="API студенческой афиши мероприятий.",
+    description="API студенческой афиши мероприятий. Правило публикации BR-11 описано в docs/tz.md.",
     version="0.5.0",
     openapi_tags=TAGS,
 )
 
 setup_logging()
 app.add_middleware(RequestLogMiddleware)
+
+
+@app.exception_handler(DomainError)
+async def domain_error(request: Request, exc: DomainError):
+    codes = {NotFound: 404, Conflict: 409, Invalid: 422}
+    return JSONResponse({"detail": exc.args[0]}, status_code=codes[type(exc)])
 
 
 app.include_router(system.router)

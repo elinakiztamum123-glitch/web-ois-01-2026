@@ -12,6 +12,8 @@ from starlette.responses import RedirectResponse
 from wtforms import SelectField
 
 from app.auth import authenticate_login
+from app.deps import get_event_service
+from app.errors import Conflict, NotFound
 from app.db import SessionLocal, engine
 from app.models import AuditLog, AuthSession, Club, Event, Registration, Room, User
 from app.settings import settings
@@ -130,14 +132,16 @@ class EventAdmin(ModelView, model=Event):
     async def _set_status(self, request: Request, new_status: str) -> RedirectResponse:
         pks = [pk for pk in request.query_params.get("pks", "").split(",") if pk]
         with SessionLocal() as session:
+            service = get_event_service(session)
             for pk in pks:
-                event = session.get(Event, int(pk), with_for_update=True)
-                if event is None or event.status != "pending":
+                try:
+                    with session.begin_nested():
+                        event = service.moderate(int(pk), new_status)
+                        if new_status == "rejected" and not (event.reject_reason or "").strip():
+                            raise Conflict(f"Укажите причину отклонения для «{event.title}»")
+                except (Conflict, NotFound) as exc:
+                    Flash.error(request, f"Мероприятие №{pk}. {exc}")
                     continue
-                if new_status == "rejected" and not (event.reject_reason or "").strip():
-                    Flash.error(request, f"Укажите причину отклонения для «{event.title}»")
-                    continue
-                event.status = new_status
                 entry = AuditEntry(action=new_status, identity=self.identity, pk=pk,
                                    changes={"status": {"old": "pending", "new": new_status}})
                 session.add(DatabaseAuditBackend.row(entry, request))

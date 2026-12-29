@@ -2,12 +2,12 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, status, HTTPException, Response, Request
 from sqlalchemy import select, func, delete
-from sqlalchemy.exc import IntegrityError
 
 from app.auth import CurrentUser, authenticate_login, lock_login
 from app.schemas import ErrorResponse, UserRead, RegisterRequest, LoginRequest, PasswordChange
-from app.db import SessionDep, violated_constraint
-from app.models import User, AuthSession
+from app.db import SessionDep
+from app.models import AuthSession
+from app.services.users import register_student
 from app.security import (
     hash_password,
     verify_password,
@@ -28,20 +28,7 @@ UNAUTHORIZED = {401: {"model": ErrorResponse, "description": "Не выполн�
     summary="Регистрация студента",
 )
 def register(payload: RegisterRequest, session: SessionDep):
-    user = User(
-        email=payload.email,
-        full_name=payload.full_name,
-        password_hash=hash_password(payload.password),
-    )
-    session.add(user)
-    try:
-        session.commit()
-    except IntegrityError as exc:
-        session.rollback()
-        if violated_constraint(exc) == "users_email_key":
-            raise HTTPException(status.HTTP_409_CONFLICT, "Этот email уже зарегистрирован") from exc
-        raise
-    return user
+    return register_student(session, payload)
 
 @router.post(
     "/login",
