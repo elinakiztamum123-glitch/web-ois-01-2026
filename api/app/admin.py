@@ -6,13 +6,16 @@ from sqladmin.audit import AuditBackend, AuditEntry
 from sqladmin.flash import Flash
 from fastapi.encoders import jsonable_encoder
 from sqladmin.authentication import AuthenticationBackend, get_current_user_id
-from sqlalchemy import select
+from sqlalchemy import event as orm_event, select
+from sqlalchemy.orm import object_session
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
 from wtforms import SelectField
 
 from app.auth import authenticate_login
 from app.deps import get_event_service
+from app.domain_events import EventCancelled, EventRescheduled
+from app.uow import UnitOfWork
 from app.errors import Conflict, NotFound
 from app.db import SessionLocal, engine
 from app.models import AuditLog, AuthSession, Club, Event, Registration, Room, User
@@ -128,6 +131,21 @@ class EventAdmin(ModelView, model=Event):
             message = "Укажите причину отклонения"
             Flash.error(request, message)
             raise ValueError(message)
+
+        if is_created:
+            return
+
+        # SQLAdmin сам применяет поля формы и фиксирует свою сессию.
+        before = model.status, model.starts_at, model.ends_at
+
+        @orm_event.listens_for(object_session(model), "before_commit", once=True)
+        def record_changes(session):
+            uow = UnitOfWork(session)
+            if model.status == "cancelled" and before[0] != model.status:
+                uow.record(EventCancelled(model.id))
+            elif (model.starts_at, model.ends_at) != before[1:]:
+                uow.record(EventRescheduled(model.id, model.starts_at, model.ends_at))
+            uow.dispatch()
 
     async def _set_status(self, request: Request, new_status: str) -> RedirectResponse:
         pks = [pk for pk in request.query_params.get("pks", "").split(",") if pk]

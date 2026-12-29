@@ -191,3 +191,25 @@ class AuditLog(Base):
     identity: Mapped[str]
     object_id: Mapped[str]
     changes: Mapped[dict] = mapped_column(JSONB)
+
+
+class OutboxMessage(Base):
+    __tablename__ = "outbox"
+
+    id: Mapped[int] = mapped_column(Identity(always=True), primary_key=True)
+    kind: Mapped[str]
+    recipient: Mapped[str]
+    subject: Mapped[str]
+    body: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+    last_error: Mapped[str | None]
+    sent_at: Mapped[datetime | None]
+
+
+class FullNotice(Base):
+    __tablename__ = "full_notices"
+
+    event_id: Mapped[int] = mapped_column(
+        ForeignKey("events.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
+    )
