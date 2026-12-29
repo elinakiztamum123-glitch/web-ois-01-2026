@@ -1,4 +1,5 @@
 """Запуск: python scripts/race_rooms.py [http://localhost:8000]."""
+import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -12,6 +13,12 @@ def main() -> None:
     start = datetime.now(timezone.utc) + timedelta(days=1)
     barrier = Barrier(3)
     with httpx.Client(base_url=base, timeout=20) as client:
+        login = client.post("/api/auth/login", json={
+            "email": os.environ.get("RACE_EMAIL", "it.club@web-ois.local"),
+            "password": os.environ.get("RACE_PASSWORD", "webois-demo"),
+        })
+        login.raise_for_status()
+
         def create(number: int) -> httpx.Response:
             payload = {
                 "title": f"Проверка аудитории {number}", "room_id": 1, "club_id": 1,
