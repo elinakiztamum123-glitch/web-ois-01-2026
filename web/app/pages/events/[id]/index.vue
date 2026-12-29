@@ -18,11 +18,8 @@ if (error.value) {
   })
 }
 
-const STATUS: Record<string, string> = {
-  pending: 'На модерации',
-  rejected: 'Отклонено',
-  cancelled: 'Отменено',
-}
+const live = useLiveSeats()
+const eventStatus = computed(() => event.value && (live.value[event.value.id]?.status ?? event.value.status))
 
 const when = computed(() =>
     event.value ? `${formatDate(event.value.starts_at)}, ${formatTimeRange(event.value.starts_at, event.value.ends_at)}` : '',
@@ -60,9 +57,7 @@ useSeoMeta({
       <dt>Где</dt>
       <dd>{{ event.room?.name }}, {{ event.room?.building }}</dd>
       <dt>Места</dt>
-      <dd class="seats" :class="{ 'seats--none': event.free_seats <= 0 }">
-        {{ seatsLabel(event.free_seats) }} из {{ event.capacity }}
-      </dd>
+      <dd><SeatsLabel :event="event" show-capacity /></dd>
     </dl>
 
     <p class="event__description">{{ event.description }}</p>
@@ -72,6 +67,7 @@ useSeoMeta({
       <EventParticipants :key="`${user?.id}-${event.id}`" :event-id="event.id" />
     </ClientOnly>
 
-    <RegisterButton v-if="event.status === 'published'" :event="event" @changed="refresh()" />
+    <EventViewers :event-id="event.id" />
+    <RegisterButton v-if="eventStatus === 'published'" :event="event" @changed="refresh()" />
   </article>
 </template>

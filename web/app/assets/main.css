@@ -50,8 +50,10 @@ a { color: var(--accent-ink); }
 .card__when { font-weight: 500; }
 .card__where { color: var(--muted); }
 
-.seats { margin-top: 8px; color: var(--accent-ink); font-weight: 500; }
+.card__seats { margin-top: 8px; }
+.seats { color: var(--accent-ink); font-weight: 500; border-radius: 4px; transition: background-color 0.6s; }
 .seats--none { color: var(--warn); }
+.seats--changed { background-color: #d9f3fd; }
 
 .empty { color: var(--muted); }
 
@@ -70,6 +72,7 @@ a { color: var(--accent-ink); }
   background: var(--ink); color: #f5f9fc; cursor: pointer;
 }
 
+/* Шапка: вход и выход */
 .header__inner { flex-wrap: wrap; }
 .header__nav { margin-left: auto; display: flex; align-items: baseline; gap: 20px; }
 .header__nav a { color: #f5f9fc; }
@@ -79,6 +82,7 @@ a { color: var(--accent-ink); }
   text-decoration: underline; cursor: pointer;
 }
 
+/* Формы */
 .form { display: flex; flex-direction: column; gap: 16px; max-width: 420px; }
 .form--wide { max-width: 720px; }
 .form__row { display: flex; flex-wrap: wrap; gap: 16px; }
@@ -96,6 +100,7 @@ a { color: var(--accent-ink); }
 .button--ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
 a.button { display: inline-block; text-decoration: none; }
 
+/* Мои записи */
 .my-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 12px; }
 .my-item {
   display: flex; justify-content: space-between; align-items: center; gap: 16px;
@@ -104,6 +109,7 @@ a.button { display: inline-block; text-decoration: none; }
 .my-item p { margin: 4px 0 0; }
 .my-item__title { font-weight: 600; color: var(--ink); text-decoration: none; }
 
+/* Запись на мероприятие и статус */
 .register { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-top: 24px; }
 .register__status { margin: 0; color: var(--accent-ink); font-weight: 600; }
 .badge {
