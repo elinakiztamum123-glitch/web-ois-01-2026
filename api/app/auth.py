@@ -10,7 +10,7 @@ from app.db import SessionDep
 from app.models import User, AuthSession, Club, FailedLogin
 from app.security import SESSION_COOKIE, token_digest, verify_password
 
-def get_current_user(request: Request, session: SessionDep) -> User:
+def get_optional_user(request: Request, session: SessionDep) -> User | None:
     token = request.cookies.get(SESSION_COOKIE)
     if token:
         user = session.scalar(select(User).join(AuthSession).where(
@@ -20,7 +20,16 @@ def get_current_user(request: Request, session: SessionDep) -> User:
         ))
         if user is not None:
             return user
-    raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Нужно войти в систему")
+    return None
+
+
+OptionalUser = Annotated[User | None, Depends(get_optional_user)]
+
+
+def get_current_user(user: OptionalUser) -> User:
+    if user is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Нужно войти в систему")
+    return user
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
 

@@ -87,6 +87,14 @@ def delete_club(club_id: ClubId, session: SessionDep):
     session.commit()
 
 
+@router.get("/clubs/slug/{slug}", response_model=Club, responses=NOT_FOUND, summary="Клуб по slug")
+def get_club_by_slug(slug: str, session: SessionDep):
+    club = session.scalar(select(ClubModel).where(ClubModel.slug == slug))
+    if club is None:
+        raise HTTPException(404, "Клуб не найден")
+    return club
+
+
 @router.get("/rooms", response_model=list[Room], summary="Аудитории")
 def list_rooms(session: SessionDep):
     return session.scalars(select(RoomModel).order_by(RoomModel.name)).all()

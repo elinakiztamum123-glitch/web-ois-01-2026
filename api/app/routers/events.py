@@ -5,9 +5,9 @@ from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
-from app.auth import CurrentUser, ensure_can_manage
+from app.auth import CurrentUser, OptionalUser, ensure_can_manage
 from app.db import SessionDep, violated_constraint
 from app.models import Club, Event, Room
 from app.schemas import ErrorResponse, EventCreate, EventPage, EventRead, EventUpdate
@@ -110,14 +110,19 @@ def list_events(
 
     total = session.scalar(select(func.count()).select_from(query.with_only_columns(Event.id).subquery()))
     items = session.scalars(
-        query.order_by(Event.starts_at, Event.id).offset((page - 1) * size).limit(size)
+        query.options(joinedload(Event.club), joinedload(Event.room)).order_by(Event.starts_at, Event.id).offset((page - 1) * size).limit(size)
     ).all()
     return {"items": items, "total": total, "page": page, "size": size}
 
 
 @router.get("/{event_id}", response_model=EventRead, responses=NOT_FOUND, summary="Одно мероприятие")
-def get_event(event_id: int, session: SessionDep):
-    return get_event_or_404(session, event_id)
+def get_event(event_id: int, session: SessionDep, user: OptionalUser):
+    event = get_event_or_404(session, event_id)
+    if event.status != "published":
+        if user is None or not (user.role == "admin" or
+                                (user.role == "organizer" and event.club in user.clubs)):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Мероприятие не найдено")
+    return event
 
 
 @router.post(

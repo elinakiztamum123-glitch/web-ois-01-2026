@@ -12,6 +12,8 @@ class Club(BaseModel):
 
     id: int
     name: str
+    slug: str
+    description: str
 
 
 class Room(BaseModel):
@@ -54,8 +56,13 @@ class EventUpdate(BaseModel):
 
 
 class EventRead(EventBase):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
-    free_seats: int
+    status: str = Field(examples=["published"])
+    club: Club
+    room: Room
+    free_seats: int = Field(examples=[12], description="Лимит минус активные записи")
 
 
 class EventPage(BaseModel):
